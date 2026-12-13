@@ -1,0 +1,9 @@
+model,params,val_roc_auc,seconds
+Random Forest,"{'min_samples_leaf': 1, 'max_features': 'sqrt', 'class_weight': None}",0.6548074309105746,7.223968029022217
+Random Forest,"{'min_samples_leaf': 1, 'max_features': 'sqrt', 'class_weight': 'balanced_subsample'}",0.6584070172798266,6.959822177886963
+Random Forest,"{'min_samples_leaf': 20, 'max_features': 'sqrt', 'class_weight': None}",0.672743435972905,4.686332941055298
+Random Forest,"{'min_samples_leaf': 20, 'max_features': 'sqrt', 'class_weight': 'balanced_subsample'}",0.6735040977231875,4.747644901275635
+AdaBoost,"{'depth': 1, 'learning_rate': 1.0, 'balanced_start': False}",0.6613915758418328,12.449326992034912
+AdaBoost,"{'depth': 1, 'learning_rate': 1.0, 'balanced_start': True}",0.6613915758418328,12.49244475364685
+AdaBoost,"{'depth': 2, 'learning_rate': 1.0, 'balanced_start': False}",0.6652562088463047,21.448939085006714
+AdaBoost,"{'depth': 2, 'learning_rate': 1.0, 'balanced_start': True}",0.665257146116548,24.61872673034668
