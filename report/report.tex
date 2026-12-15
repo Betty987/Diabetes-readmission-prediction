@@ -1,0 +1,651 @@
+\documentclass[11pt]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage[hidelinks]{hyperref}
+\usepackage{url}
+
+% Red placeholders for text or numbers that are not final yet.
+% Search the PDF for "TODO" before submitting.
+\newcommand{\todo}[1]{\textcolor{red}{\textbf{[TODO: #1]}}}
+
+\setlist{itemsep=2pt, topsep=4pt}
+
+\title{Predicting 30-Day Hospital Readmission of Diabetic Patients\\
+\large CISC 5790 Data Mining --- Course Project}
+\author{%
+  Kwadwo Twumasi\\ \normalsize Fordham University \and
+  Abraham Diress\\ \normalsize Fordham University \and
+  Bethlehem Tassew\\ \normalsize Fordham University
+}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+
+% =========================================================================
+\begin{abstract}
+Hospital readmission within 30 days of discharge is costly for hospitals and
+often a sign of incomplete care. We predict 30-day readmission for diabetic
+patients using the Diabetes 130-US Hospitals dataset (101,766 hospital stays
+from 130 US hospitals, 1999--2008). The task is a binary classification problem
+with a strong class imbalance: only 11.4\% of stays are followed by a
+readmission within 30 days. We clean the data, impute and encode missing values,
+engineer features from diagnosis codes, prior visits and medications, and split
+the data into training, validation and test sets grouped by patient so that no
+patient appears in more than one set. We compare k-nearest neighbours, a
+decision tree and several ensemble methods (Random Forest, AdaBoost, majority
+and weighted voting, and stacking), tuning every model and its decision
+threshold without using the test set. The best model, a Random Forest, reaches a
+test ROC-AUC of 0.667 and catches 46.1\% of readmissions
+at a test accuracy of 73.1\%. We show that accuracy is
+misleading on this task, since a model that never predicts a readmission is
+88.6\% accurate, and we discuss why all models reach only moderate
+discrimination (ROC-AUC $\approx 0.67$).
+\end{abstract}
+
+% =========================================================================
+\section{Introduction}
+
+A hospital readmission is an unplanned return to hospital shortly after
+discharge. Readmissions within 30 days are widely used as a measure of hospital
+quality, and in the United States the Hospital Readmissions Reduction Program
+reduces payments to hospitals with higher-than-expected 30-day readmission rates
+\cite{cms_hrrp}. Patients with diabetes are an important group: diabetes is
+common among hospitalised patients, and how it is managed during a stay (for
+example, whether blood sugar is measured and medication is adjusted) has been
+linked to the risk of readmission \cite{strack2014}.
+
+If a hospital could identify at discharge which patients are at high risk of
+returning within 30 days, it could direct extra follow-up care to those
+patients. This project builds such a predictor. Given the information recorded
+during one hospital stay --- demographics, admission and discharge details,
+diagnoses, laboratory tests, medications and the number of prior visits --- we
+predict whether the patient will be readmitted within 30 days.
+
+The task has three properties that shape our approach:
+\begin{itemize}
+  \item \textbf{Imbalanced classes.} Only about 11\% of stays are followed by a
+        30-day readmission, so a classifier can reach high accuracy while missing
+        almost every readmission.
+  \item \textbf{Mixed and incomplete features.} The data mixes continuous counts,
+        ordinal age brackets, coded categories and hundreds of diagnosis codes,
+        with several heavily missing columns.
+  \item \textbf{Repeated patients.} Each row is a hospital stay, not a patient;
+        many patients have several stays, which must not be split across the
+        training and test sets.
+\end{itemize}
+
+We address these with targeted preprocessing, a patient-grouped data split,
+class weighting and decision-threshold tuning, and a comparison of
+k-nearest neighbours, a decision tree and ensemble methods.
+Bethlehem Tassew built the preprocessing pipeline and the ensemble models;
+Kwadwo Twumasi built the k-nearest neighbours models;
+and Abraham Diress built the decision tree models.
+
+% =========================================================================
+\section{Data}
+
+\subsection{Dataset}
+
+We use the \emph{Diabetes 130-US Hospitals for Years 1999--2008} dataset from the
+UCI Machine Learning Repository \cite{uci_diabetes, strack2014}. It contains
+101,766 inpatient encounters (hospital stays) of 71,518 patients from 130 US
+hospitals. An encounter is included if it was an inpatient admission of a
+patient with any diabetes diagnosis, lasted 1--14 days, and included laboratory
+tests and the administration of medication. Each encounter is described by 50
+attributes:
+\begin{itemize}
+  \item \textbf{Patient:} race, gender, age (in 10-year brackets), weight,
+        payer code (insurance);
+  \item \textbf{Stay:} admission type, admission source, discharge disposition,
+        time in hospital, admitting physician's medical specialty;
+  \item \textbf{Prior use of care:} numbers of outpatient, emergency and
+        inpatient visits in the year before the stay;
+  \item \textbf{Clinical:} primary and two secondary diagnoses (ICD-9 codes),
+        number of diagnoses, numbers of laboratory tests, procedures and
+        medications, maximum glucose serum and HbA1c test results;
+  \item \textbf{Medication:} 23 columns, one per diabetes drug, recording whether
+        it was not prescribed, or prescribed with the dose kept steady, increased
+        or decreased; whether any diabetes medication was changed; whether any
+        was prescribed.
+\end{itemize}
+
+\paragraph{Target.} The \texttt{readmitted} attribute has three values:
+\texttt{NO} (53.9\%), \texttt{>30} days (34.9\%) and \texttt{<30} days (11.2\%).
+Following the clinical and policy focus on 30-day readmission, we define a
+binary target: $y = 1$ if \texttt{readmitted} is \texttt{<30}, and $y = 0$
+otherwise.
+
+\subsection{Data quality}
+
+The dataset has no duplicate rows or duplicate encounter IDs, but has several
+quality issues (Table~\ref{tab:missing}).
+
+\begin{table}[ht]
+\centering
+\caption{Missing and hidden-missing values in the raw data.}
+\label{tab:missing}
+\begin{tabular}{lrl}
+\toprule
+Attribute & Missing & Treatment \\
+\midrule
+\texttt{weight}            & 96.9\% & dropped \\
+\texttt{medical\_specialty} & 49.1\% & category \texttt{Unknown} \\
+\texttt{payer\_code}        & 39.6\% & category \texttt{Unknown} \\
+\texttt{race}              & 2.2\%  & category \texttt{Unknown} \\
+\texttt{diag\_1/2/3}       & 0.02\% / 0.35\% / 1.4\% & group \texttt{Missing} \\
+Admission/discharge IDs coded ``not available'' & --- & category \texttt{Unknown} \\
+HbA1c / glucose \texttt{None} (test not done) & 83\% / 95\% & kept as a category \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Repeated patients.} 16,773 patients (23.5\%) have two or more stays,
+and these patients account for 46.2\% of all rows; one patient has 40 stays.
+Rows of the same patient are not independent, which matters for how the data is
+split (Section~\ref{sec:split}).
+
+\paragraph{Label anomalies.} The label is recorded by the hospital system and is
+not derived from the rows in the dataset. As a result, 22\% of patients with only
+one stay in the data are still labelled as readmitted (the return visit did not
+meet the inclusion criteria, or was at another hospital), and about 1.6\% of
+earlier stays of repeat patients are labelled \texttt{NO} even though a later stay
+exists. We therefore never use the number of a patient's stays in the dataset,
+or the existence of a later stay, as a feature: both would leak future
+information.
+
+\subsection{Preprocessing}
+\label{sec:preprocessing}
+
+All preprocessing is implemented in \texttt{preprocess.py}. Steps that only look
+at one row at a time are applied to the whole dataset; steps that learn from the
+data (category levels, scaling) are fitted on the training set only and then
+applied to the validation and test sets, to avoid information leaking from them
+into training.
+
+\paragraph{Cleaning.}
+\begin{itemize}
+  \item We removed 2,423 stays whose discharge disposition is death or hospice,
+        since these patients cannot be readmitted, as in \cite{strack2014}.
+  \item We removed 3 stays with gender \texttt{Unknown/Invalid}.
+  \item We dropped \texttt{weight} (96.9\% missing) and 12 medication columns in
+        which more than 99.9\% of values are \texttt{No}; two of them,
+        \texttt{examide} and \texttt{citoglipton}, are constant.
+\end{itemize}
+This leaves 99,340 stays.
+
+\paragraph{Missing values.} For the categorical attributes with missing values,
+missingness may itself carry information (for example, no recorded payer), so
+instead of imputing the most frequent value we assign an explicit
+\texttt{Unknown} category. Admission and discharge codes meaning ``not
+available'' or ``unknown'' are mapped to the same category. The value
+\texttt{None} in the HbA1c and glucose attributes means the test was not
+performed; this is a real clinical state rather than a missing value, so it is
+kept as its own category.
+
+\paragraph{Different treatment of feature types.}
+\begin{itemize}
+  \item \textbf{Continuous and count features} (time in hospital, numbers of lab
+        tests, procedures, medications and diagnoses) are standardised to zero
+        mean and unit variance using training-set statistics.
+  \item \textbf{Skewed counts.} Prior outpatient, emergency and inpatient visits
+        are heavily right-skewed (e.g.\ emergency visits have mean 0.2 but
+        maximum 76), so we apply $\log(1+x)$ before standardising.
+  \item \textbf{Ordinal:} the age bracket \texttt{[70-80)} is mapped to its
+        midpoint, 75.
+  \item \textbf{Binary:} gender, medication change and diabetes medication are
+        coded 0/1.
+  \item \textbf{Categorical} attributes, including the admission, discharge and
+        source IDs (which are codes, not quantities) and the 11 remaining
+        medication columns, are one-hot encoded. Categories with fewer than 100
+        training rows are merged into \texttt{Other}, which also absorbs
+        categories that appear only in the validation or test set.
+\end{itemize}
+
+\paragraph{Feature engineering.}
+\begin{itemize}
+  \item \textbf{Diagnosis groups.} The three diagnosis attributes contain
+        about 700 distinct ICD-9 codes each. Following \cite{strack2014}, we map
+        each code to one of nine groups: circulatory, respiratory, digestive,
+        diabetes, injury, musculoskeletal, genitourinary, neoplasms and other.
+  \item \textbf{Total prior visits}: the sum of outpatient, emergency and
+        inpatient visits in the previous year.
+  \item \textbf{Medication summaries}: the number of diabetes drugs prescribed,
+        and the number whose dose was increased or decreased.
+\end{itemize}
+After encoding, each stay is described by 168 features.
+
+\subsection{Training, validation and test split}
+\label{sec:split}
+
+The dataset comes as a single file, so we created our own split: 70\% training,
+15\% validation and 15\% test. Because almost half of the rows belong to patients
+with several stays, a random split by row would place stays of the same patient
+in both the training and test sets, and the model could partly recognise the
+patient rather than learn general patterns, inflating the test score. We
+therefore split \emph{by patient} using stratified group $k$-fold splitting
+(20 folds; 14 for training, 3 for validation, 3 for test), which keeps all stays
+of a patient in one set and keeps the readmission rate equal across sets
+(Table~\ref{tab:split}).
+
+\begin{table}[ht]
+\centering
+\caption{Patient-grouped, stratified split (seed 42).}
+\label{tab:split}
+\begin{tabular}{lrrrr}
+\toprule
+Set & Stays & Patients & Share & Readmitted $<$30 days \\
+\midrule
+Training   & 69,542 & 48,977 & 70\% & 11.39\% \\
+Validation & 14,900 & 10,488 & 15\% & 11.39\% \\
+Test       & 14,898 & 10,522 & 15\% & 11.38\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The training set is used to fit models, the validation set to choose
+hyperparameters and decision thresholds, and the test set only once, for the
+final evaluation of each chosen model.
+
+% =========================================================================
+\section{Methods}
+
+All models are implemented in Python with scikit-learn
+\cite{pedregosa2011sklearn}. Every model follows the same protocol, implemented
+in the shared module \texttt{evaluate.py}:
+\begin{enumerate}
+  \item fit candidate settings on the training set;
+  \item choose the best setting, either by 5-fold patient-grouped
+        cross-validation on the training set (kNN, decision tree) or by
+        ROC-AUC on the validation set (ensembles);
+  \item choose the decision threshold that maximises F1 on the validation set;
+  \item report training, validation and test metrics for the chosen model.
+\end{enumerate}
+
+\subsection{Handling class imbalance}
+
+With 11.4\% positives, a classifier trained to minimise error is pulled towards
+always predicting ``not readmitted''. We use two complementary techniques:
+\begin{itemize}
+  \item \textbf{Class weighting}, which gives errors on the rare class more
+        weight during training (weights inversely proportional to class
+        frequency), where the algorithm supports it.
+  \item \textbf{Threshold tuning.} A classifier outputs a score, and a stay is
+        predicted as readmitted when the score exceeds a threshold. The default
+        threshold of 0.5 almost never flags a readmission on this data; we
+        instead choose, for each model, the threshold that maximises F1 on the
+        validation set.
+\end{itemize}
+We do not resample the validation or test sets, so that they reflect the real
+class balance.
+
+\subsection{k-Nearest Neighbours}
+kNN stores the training stays and labels a new stay by the $k$ training stays
+closest to it: its risk score is the share of those $k$ neighbours that were
+readmitted. We use Euclidean distance on the 168 preprocessed features. Because
+distance adds up differences over all features, the standardisation in
+Section~\ref{sec:preprocessing} matters: without it, a feature with a large range
+(such as the number of lab tests) would dominate the distance.
+
+The number of neighbours was chosen by 5-fold stratified cross-validation on the
+training set, with folds grouped by patient, over 192 values of $k$ from 1 to
+2,001. Since the target is imbalanced, candidates were compared by average
+precision (PR-AUC) rather than accuracy. Small $k$ performed poorly (average
+precision 0.116 for $k=1$, close to the base rate) and the score rose with $k$,
+peaking at $k = 1{,}601$ (mean average precision 0.197, standard deviation
+0.008). Such a large $k$ means each prediction averages over many similar
+patients, which smooths out the noisy labels. kNN has no class weights; the
+imbalance is handled by the decision threshold, chosen on validation to maximise
+F1 (0.119 for this model: a stay is flagged when at least 12\% of its
+neighbours were readmitted). The cross-validation for $k$ was run in a separate notebook whose
+scikit-learn version produced a slightly different patient split; all kNN
+results reported here were recomputed with $k = 1{,}601$ on the shared split
+of Table~\ref{tab:split}, so that every model is evaluated on the same
+patients.
+
+\subsection{Decision Tree}
+A decision tree splits the training stays with a sequence of yes/no questions.
+At each node it chooses the feature and cut-off with the highest information
+gain (the largest drop in entropy), so the resulting groups are as pure as
+possible. Readmitted stays receive balanced class weights (about $8\times$ the
+weight of other stays), so that the tree does not simply predict ``not
+readmitted'' everywhere.
+
+An unrestricted tree grew 59 levels and 11,537 leaves; it scored a perfect
+ROC-AUC of 1.00 on the training set but only 0.53 on validation, close to random.
+We therefore limited the depth (pre-pruning), choosing it by 5-fold
+patient-grouped cross-validation on the training set over depths 1 to 20
+(Figure~\ref{fig:depth}). Training ROC-AUC rises steadily with depth, but
+cross-validated ROC-AUC peaks at depth~4 (0.649) and falls afterwards. The final
+tree has depth 4 and 16 leaves. Its first split is the number of inpatient stays
+in the previous year; patients with five or more such stays have a readmission
+rate of 36.4\%, more than three times the base rate.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.7\textwidth]{figures/decision_tree_depth_curve.png}
+\caption{Decision tree: training and 5-fold cross-validated ROC-AUC against
+maximum depth. Cross-validation peaks at depth 4.}
+\label{fig:depth}
+\end{figure}
+
+\subsection{Ensemble methods}
+
+An ensemble combines the predictions of several base classifiers. If each is
+better than random guessing and their errors are not strongly correlated,
+individual errors tend to cancel out in the combination \cite{zhao2026ensembles}.
+We implement both \emph{homogeneous} ensembles, which train one algorithm on
+modified versions of the training data, and \emph{heterogeneous} ensembles, which
+combine different algorithms. All ensembles are implemented in
+\texttt{ensemble.py}.
+
+\subsubsection{Random Forest (bagging)}
+\label{sec:rf}
+
+Bagging \cite{breiman1996bagging} trains $T$ classifiers, each on a bootstrap
+sample (drawn with replacement) of the training set, and predicts by an
+unweighted majority vote. A Random Forest \cite{breiman2001rf} applies bagging to
+decision trees and adds a second source of randomness: at each split, only a
+random subset of features is considered (we use $\sqrt{168} \approx 13$). This
+makes the trees less similar to each other, so their errors are less correlated.
+
+We use $T = 300$ trees and tune on validation the minimum number of training
+rows per leaf (1, meaning fully grown trees, or 20) and the class
+weighting (none, or \texttt{balanced\_subsample}, which reweights the classes
+within each bootstrap sample).
+
+\subsubsection{AdaBoost (boosting)}
+
+Boosting builds classifiers sequentially, each concentrating on the examples
+its predecessors got wrong. In AdaBoost \cite{freund1997adaboost} every training
+example $i$ starts with weight $D_1(i) = 1/m$. In round $t$, a weak learner $h_t$
+is trained on the weighted data and its weighted error $\epsilon_t$ is computed.
+The learner receives the vote weight
+\[
+  \alpha_t = \tfrac{1}{2}\ln\frac{1-\epsilon_t}{\epsilon_t},
+\]
+and the example weights are updated so that misclassified examples gain weight:
+\[
+  D_{t+1}(i) = \frac{D_t(i)\, e^{\alpha_t}}{Z_t} \text{ if } h_t(x_i) \neq y_i,
+  \qquad
+  D_{t+1}(i) = \frac{D_t(i)\, e^{-\alpha_t}}{Z_t} \text{ otherwise},
+\]
+where $Z_t$ normalises the weights to sum to 1. The final prediction is the
+$\alpha$-weighted vote of all learners.
+
+Our weak learners are shallow decision trees. We use 200 rounds and tune on
+validation the tree depth (1 or 2), with learning rate 1.0, and whether the
+initial weights $D_1$ are uniform or balanced between the two classes.
+
+\subsubsection{Combining different algorithms}
+
+We combine three different base classifiers: kNN, a decision tree and the
+Random Forest, in three ways, using the tuned settings of each: kNN with
+$k = 1{,}601$, the depth-4 entropy tree with balanced class weights, and the
+Random Forest of Section~\ref{sec:rf}.
+\begin{itemize}
+  \item \textbf{Majority vote.} Each model votes ``readmitted'' or not, using its
+        own validation-tuned threshold. The ensemble score is the share of
+        ``readmitted'' votes; the threshold tuned on validation (2/3) means a
+        stay is flagged when at least two of the three models flag it, i.e.\ a
+        majority.
+  \item \textbf{Weighted vote.} The ensemble score is a weighted average of the
+        three models' predicted probabilities. Weights are often a function of
+        accuracy, but accuracy is uninformative on this task (see
+        Section~\ref{sec:results}), so each model is weighted by how much better
+        than random it ranks patients on validation: $w_j \propto
+        \mathrm{AUC}_j - 0.5$.
+  \item \textbf{Stacking} \cite{wolpert1992stacking}. A meta-learner (logistic
+        regression with class weights) learns how to combine the base models'
+        predicted probabilities. To train it on predictions that the base models
+        did not make on their own training data, we use 5-fold out-of-fold
+        predictions; the folds are grouped by patient for the reason given in
+        Section~\ref{sec:split}.
+\end{itemize}
+
+\subsection{Evaluation metrics}
+
+With $TP$, $FP$, $TN$, $FN$ the counts of true and false positives and negatives
+(positive = readmitted within 30 days), we report:
+\begin{itemize}
+  \item \textbf{Accuracy} $= (TP + TN)/(TP + FP + TN + FN)$, required by the
+        project but misleading under imbalance;
+  \item \textbf{False positive rate} $= FP/(FP + TN)$: share of patients who were
+        not readmitted but were flagged;
+  \item \textbf{False negative rate} $= FN/(FN + TP)$: share of readmissions
+        missed, equal to $1 - $ recall;
+  \item \textbf{Recall} $= TP/(TP + FN)$, \textbf{precision} $= TP/(TP + FP)$ and
+        their harmonic mean \textbf{F1};
+  \item \textbf{ROC-AUC}: the probability that a randomly chosen readmitted stay
+        receives a higher score than a randomly chosen non-readmitted stay
+        (0.5 is random, 1 is perfect), independent of the threshold;
+  \item \textbf{PR-AUC} (average precision), which is more informative than
+        ROC-AUC under strong imbalance \cite{saito2015pr}; a random classifier
+        scores the positive rate, 0.114.
+\end{itemize}
+As a reference point we include a \textbf{baseline} that always predicts ``not
+readmitted''.
+
+% =========================================================================
+\section{Results}
+\label{sec:results}
+
+\subsection{Model selection on validation}
+
+For the Random Forest, limiting leaves to at least 20 training rows gave a higher
+validation ROC-AUC (0.674) than fully grown trees (0.655 without class weights,
+0.658 with), and class weighting made only a small difference. For AdaBoost,
+depth-2 trees (0.665) were slightly better than depth-1 stumps (0.661), and
+starting from balanced instead of uniform weights did not change the validation
+ROC-AUC at all.
+
+\subsection{Comparison of models}
+
+Table~\ref{tab:val} compares all models on the validation set, each at its own
+validation-tuned threshold.
+
+\begin{table}[ht]
+\centering
+\caption{Validation results. FPR/FNR: false positive/negative rate.}
+\label{tab:val}
+\small
+\begin{tabular}{lrrrrrrrr}
+\toprule
+Model & Acc. & FPR & FNR & Recall & Prec. & F1 & ROC-AUC & PR-AUC \\
+\midrule
+Baseline (always ``no'')   & 0.886 & 0.000 & 1.000 & 0.000 & 0.000 & 0.000 & 0.500 & 0.114 \\
+kNN ($k=1{,}601$)          & 0.695 & 0.276 & 0.530 & 0.470 & 0.180 & 0.260 & 0.647 & 0.211 \\
+Decision tree (depth 4)    & 0.747 & 0.209 & 0.593 & 0.407 & 0.200 & 0.269 & 0.649 & 0.200 \\
+\midrule
+Random Forest              & 0.731 & 0.236 & 0.525 & 0.475 & 0.206 & 0.287 & \textbf{0.674} & 0.225 \\
+AdaBoost                   & 0.718 & 0.252 & 0.511 & 0.489 & 0.199 & 0.283 & 0.665 & 0.225 \\
+Majority vote              & 0.729 & 0.236 & 0.546 & 0.454 & 0.198 & 0.276 & 0.630 & 0.165 \\
+Weighted vote              & 0.774 & 0.176 & 0.619 & 0.381 & 0.218 & 0.277 & 0.667 & 0.225 \\
+Stacking                   & 0.751 & 0.209 & 0.559 & 0.441 & 0.213 & 0.288 & \textbf{0.674} & 0.226 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The Random Forest and stacking reach the highest ROC-AUC (0.674), followed by the
+weighted vote and AdaBoost. All learned models catch roughly 38--49\% of
+readmissions, with precision around 0.2: about one in five flagged patients is
+actually readmitted, roughly twice the base rate of 0.114.
+
+\subsection{Training versus validation performance}
+
+Table~\ref{tab:trainval} shows the gap between training and validation scores
+for each model.
+
+\begin{table}[ht]
+\centering
+\caption{Training vs.\ validation accuracy and ROC-AUC.}
+\label{tab:trainval}
+\begin{tabular}{lrrrr}
+\toprule
+& \multicolumn{2}{c}{Accuracy} & \multicolumn{2}{c}{ROC-AUC} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Model & Train & Val & Train & Val \\
+\midrule
+kNN ($k=1{,}601$)          & 0.700 & 0.695 & 0.657 & 0.647 \\
+Decision tree (depth 4)    & 0.750 & 0.747 & 0.654 & 0.649 \\
+Random Forest              & 0.780 & 0.731 & 0.843 & 0.674 \\
+AdaBoost                   & 0.719 & 0.718 & 0.669 & 0.665 \\
+Majority vote              & 0.748 & 0.729 & 0.704 & 0.630 \\
+Weighted vote              & 0.791 & 0.774 & 0.757 & 0.667 \\
+Stacking                   & 0.799 & 0.751 & 0.845 & 0.674 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Test set}
+
+After all settings and thresholds were fixed, each final model was scored once on
+the test set (Table~\ref{tab:test}).
+
+\begin{table}[ht]
+\centering
+\caption{Test results (14,898 stays, thresholds fixed on validation).}
+\label{tab:test}
+\small
+\begin{tabular}{lrrrrrrrr}
+\toprule
+Model & Acc. & FPR & FNR & Recall & Prec. & F1 & ROC-AUC & PR-AUC \\
+\midrule
+Baseline (always ``no'')   & 0.886 & 0.000 & 1.000 & 0.000 & 0.000 & 0.000 & 0.500 & 0.114 \\
+kNN ($k=1{,}601$)          & 0.698 & 0.274 & 0.523 & 0.477 & 0.183 & 0.264 & 0.644 & 0.196 \\
+Decision tree (depth 4)    & 0.749 & 0.207 & 0.592 & 0.408 & 0.202 & 0.271 & 0.645 & 0.190 \\
+\midrule
+Random Forest              & 0.731 & 0.234 & 0.539 & 0.461 & 0.202 & 0.281 & \textbf{0.667} & 0.210 \\
+AdaBoost                   & 0.710 & 0.258 & 0.540 & 0.460 & 0.186 & 0.265 & 0.651 & 0.198 \\
+Majority vote              & 0.730 & 0.235 & 0.542 & 0.458 & 0.200 & 0.278 & 0.629 & 0.164 \\
+Weighted vote              & 0.775 & 0.173 & 0.631 & 0.369 & 0.215 & 0.271 & 0.661 & 0.209 \\
+Stacking                   & 0.750 & 0.208 & 0.578 & 0.422 & 0.207 & 0.277 & \textbf{0.667} & 0.211 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The Random Forest keeps the highest test ROC-AUC among single models
+(0.667, against 0.674 on validation) and catches
+46.1\% of readmissions with a false positive rate of
+23.4\%. Test scores are close to validation scores for every
+model, so the patient-grouped split gave an honest estimate.
+
+\subsection{Best model}
+
+Figure~\ref{fig:rf_curves} shows the confusion matrix, ROC curve and
+precision--recall curve of the Random Forest on the test set, at the threshold
+fixed on validation, and Figure~\ref{fig:importance} its most important features.
+Of the 1,695 readmitted test stays it catches 781, with 3,090 false alarms among
+the 13,203 stays that were not readmitted.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth]{figures/random_forest_test.png}
+\caption{Random Forest on the test set: confusion matrix at the threshold
+chosen on validation (0.49), ROC curve and precision--recall curve.}
+\label{fig:rf_curves}
+\end{figure}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.75\textwidth]{figures/rf_feature_importance.png}
+\caption{Top 15 Random Forest features by mean decrease in impurity.}
+\label{fig:importance}
+\end{figure}
+
+The most important features are the number of inpatient stays in the previous
+year, total prior visits, and the numbers of lab tests and medications, followed
+by length of stay, number of diagnoses, age and discharge to home. This matches
+clinical intuition and previous work: patients who were hospitalised often in
+the past year are the most likely to return.
+
+% =========================================================================
+\section{Discussion}
+
+\paragraph{Accuracy is misleading.} The baseline that never predicts a
+readmission has the highest accuracy of all models (88.6\%) while catching no
+readmissions. Every useful model has \emph{lower} accuracy than the baseline,
+because flagging at-risk patients inevitably produces false alarms. This is why
+we select models by ROC-AUC and choose thresholds by F1, and report recall,
+precision and the false positive and false negative rates alongside the
+accuracy the project requires.
+
+\paragraph{Fully grown trees overfit on this data.} The classic Random Forest
+grows unpruned trees, relying on the vote to remove their variance. On this data,
+trees with at least 20 rows per leaf generalised better than fully grown ones.
+Even so, the Random Forest's training ROC-AUC (0.843) is far above its validation
+ROC-AUC (0.674): the trees still memorise noise in a dataset where many patients
+with identical recorded features have different outcomes.
+
+\paragraph{Combining different algorithms did not beat the Random Forest.}
+Voting and stacking did not clearly improve on the Random Forest. Stacking tied
+with it (validation ROC-AUC 0.674, test 0.667), the weighted vote was slightly
+lower (0.667 on validation), and the simple majority vote was clearly worse
+(0.630). The stacking meta-learner assigned almost all weight to the Random
+Forest (coefficient 5.45, against 0.15 for the tree and $-0.76$ for kNN), in
+effect learning to ignore the weaker models. The argument for voting assumes
+base models of similar quality whose errors are independent; here kNN (0.647)
+and the decision tree (0.649) are weaker than the forest and, being trained on
+the same features, make largely the same mistakes, so they add little new
+information. In the majority vote, the two weaker models can outvote the
+forest, which explains its lower score.
+
+\paragraph{Boosting and imbalance.} Starting AdaBoost from class-balanced instead
+of uniform weights did not change its validation ROC-AUC. A plausible explanation
+is that the boosting weight update already moves weight onto the hard, mostly
+positive, examples after the first round, and that ROC-AUC depends only on the
+ranking of the scores, which is unaffected by a uniform shift. AdaBoost also had
+the smallest gap between training and validation scores, consistent with its
+weak, shallow base learners.
+
+\paragraph{A ceiling of about 0.67 ROC-AUC.} All models reach validation
+ROC-AUC between 0.63 and 0.67, and test ROC-AUC between 0.63 and 0.67: a
+distance-based method (kNN), a single four-level tree and ensembles of hundreds
+of trees end up within a few hundredths of each other. That the gap between
+very different methods is so small suggests the limit lies in the data rather
+than the algorithms: readmission also depends on factors that are not
+recorded, such as social support after discharge, adherence to medication and
+access to follow-up care. The small single tree is notable: with only four
+levels it reaches 0.649, against 0.674 for a forest of 300 deep trees, and it
+does not overfit (training ROC-AUC 0.654). kNN needed a very large neighbourhood
+($k = 1{,}601$) to reach its best score, another sign that the labels are noisy
+and only broad patterns generalise.
+
+\paragraph{Limitations.} The data is from 1999--2008, so clinical practice may
+have changed since. The label counts readmissions that are not part of the
+dataset, and a small share of labels are inconsistent with later stays. We tuned
+a small grid of settings per model; a larger search could improve results
+slightly.
+
+% =========================================================================
+\section{Conclusion}
+
+We built a full data mining pipeline to predict 30-day readmission of diabetic
+patients: cleaning, imputation by explicit missing-value categories, different
+treatment of continuous, ordinal and categorical features, diagnosis grouping,
+a patient-grouped train/validation/test split, class weighting and threshold
+tuning. Among kNN, a decision tree and five ensemble methods, the Random Forest
+and stacking performed best (validation ROC-AUC 0.674), catching about half of
+all readmissions at a precision about twice the base rate. On the held-out
+test set it reaches ROC-AUC 0.667, recall 0.461 and accuracy
+0.731. Prior hospital use is the
+strongest predictor. Because all methods reach a similar ceiling, future work
+should focus on richer data (for example social and follow-up information) and
+on cost-sensitive thresholds chosen together with clinicians, rather than on
+more complex classifiers.
+
+% =========================================================================
+\bibliographystyle{plain}
+\bibliography{references}
+
+\end{document}
