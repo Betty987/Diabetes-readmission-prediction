@@ -306,7 +306,7 @@ peaking at $k = 1{,}601$ (mean average precision 0.197, standard deviation
 0.008). Such a large $k$ means each prediction averages over many similar
 patients, which smooths out the noisy labels. kNN has no class weights; the
 imbalance is handled by the decision threshold, chosen on validation to maximise
-F1 (0.119 for this model: a stay is flagged when at least 12\% of its
+F1 (0.122 for this model: a stay is flagged when at least 12\% of its
 neighbours were readmitted). The cross-validation for $k$ was run in a separate notebook whose
 scikit-learn version produced a slightly different patient split; all kNN
 results reported here were recomputed with $k = 1{,}601$ on the shared split
