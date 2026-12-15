@@ -1,6 +1,8 @@
 # Predicting 30-Day Readmission of Diabetic Patients
 
 CISC 5790 Data Mining — course project (Fordham University, Fall 2026).
+
+
 Team: Kwadwo Twumasi,Abraham Diress,Bethlehem Tassew
 
 Binary classification on the [Diabetes 130-US Hospitals (1999–2008)](https://archive.ics.uci.edu/dataset/296/diabetes+130-us+hospitals+for+years+1999-2008) dataset:
