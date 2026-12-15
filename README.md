@@ -61,6 +61,21 @@ python3 ensemble.py --quick          # train + validation only
 
 ## Results (`results/`)
 
+Test set (14,898 stays, 11.4% readmitted; thresholds chosen on validation):
+
+| Model | ROC-AUC | PR-AUC | Recall | Precision | Accuracy |
+|---|---|---|---|---|---|
+| Baseline (always "not readmitted") | 0.500 | 0.114 | 0.000 | 0.000 | 0.886 |
+| kNN (k = 1,601) | 0.644 | 0.196 | 0.477 | 0.183 | 0.698 |
+| Decision tree (depth 4) | 0.645 | 0.190 | 0.408 | 0.202 | 0.749 |
+| **Random Forest** | **0.667** | 0.210 | 0.461 | 0.202 | 0.731 |
+| AdaBoost | 0.651 | 0.198 | 0.460 | 0.186 | 0.710 |
+| Majority vote | 0.629 | 0.164 | 0.458 | 0.200 | 0.730 |
+| Weighted vote | 0.661 | 0.209 | 0.369 | 0.215 | 0.775 |
+| Stacking | **0.667** | 0.211 | 0.422 | 0.207 | 0.750 |
+
+The Random Forest is the best single model; stacking ties it but relies almost entirely on the forest. The strongest predictor is the number of inpatient stays in the previous year.
+
 | File | Contents |
 |---|---|
 | `ensemble_results.csv` | Train / validation / test metrics for every model run by `ensemble.py` (accuracy, FPR, FNR, recall, precision, F1, ROC-AUC, PR-AUC, threshold) |
