@@ -190,13 +190,13 @@ def main():
     finals["AdaBoost"] = ada
 
     # ---- 3. Combining different algorithms -------------------------------- #
-    # Base models: placeholders for the teammates' tuned kNN and Decision Tree.
-    # Replace these settings with their final ones.
+    # Base models: the teammates' tuned kNN (Kwadwo Twumasi, knn.ipynb) and
+    # Decision Tree (Abraham Diress, 02_decision_tree.ipynb).
     print("\n[3] Base models for combining: kNN, Decision Tree, Random Forest")
-    knn = KNeighborsClassifier(n_neighbors=50, n_jobs=-1)
-    tree = DecisionTreeClassifier(max_depth=8, min_samples_leaf=50,
+    knn = KNeighborsClassifier(n_neighbors=1601, n_jobs=-1)
+    tree = DecisionTreeClassifier(criterion="entropy", max_depth=4,
                                   class_weight="balanced", random_state=SEED)
-    for name, m in [("kNN (k=50)", knn), ("Decision Tree (depth 8)", tree)]:
+    for name, m in [("kNN (k=1601)", knn), ("Decision Tree (depth 4)", tree)]:
         t0 = time.time()
         m.fit(data.X_train, data.y_train)
         print(f"  {name} fitted ({time.time() - t0:.0f}s)")
@@ -240,6 +240,8 @@ def main():
         plt.close("all")
         if args.test:
             final_test(model, data, name, threshold=thr)   # shared results/test_results.csv
+            plot_results(model, data, name, threshold=thr, split="test")
+            plt.close("all")
 
     plot_feature_importance(rf, data.feature_names,
                             os.path.join(OUT_DIR, "figures", "rf_feature_importance.png"))

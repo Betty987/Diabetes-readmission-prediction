@@ -154,12 +154,14 @@ def _print_metrics(m, split):
 # --------------------------------------------------------------------------- #
 # 3. Plots
 # --------------------------------------------------------------------------- #
-def plot_results(model, data, name, threshold=0.5, save_dir="results/figures"):
-    """Confusion matrix, ROC curve and precision-recall curve on VALIDATION.
+def plot_results(model, data, name, threshold=0.5, save_dir="results/figures", split="val"):
+    """Confusion matrix, ROC curve and precision-recall curve on VALIDATION
+    (default) or, with split="test", on the TEST set (only for final models).
 
     The figure is also saved as a PNG for the report.
     """
-    y, scores = data.y_val, get_scores(model, data.X_val)
+    X, y = (data.X_test, data.y_test) if split == "test" else (data.X_val, data.y_val)
+    scores = get_scores(model, X)
     y_pred = (scores >= threshold).astype(int)
     fig, axes = plt.subplots(1, 3, figsize=(16, 4.5))
 
@@ -186,11 +188,11 @@ def plot_results(model, data, name, threshold=0.5, save_dir="results/figures"):
                 xlim=(0, 1), ylim=(0, 1))
     axes[2].legend(loc="upper right")
 
-    fig.suptitle(f"{name} (validation set)", fontsize=13)
+    fig.suptitle(f"{name} ({'test' if split == 'test' else 'validation'} set)", fontsize=13)
     fig.tight_layout()
 
     os.makedirs(save_dir, exist_ok=True)
-    path = os.path.join(save_dir, f"{_slug(name)}_val.png")
+    path = os.path.join(save_dir, f"{_slug(name)}_{split}.png")
     fig.savefig(path, dpi=150, bbox_inches="tight")
     print(f"Saved figure to {path}")
     return fig

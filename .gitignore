@@ -12,3 +12,7 @@ venv/
 .DS_Store
 .vscode/
 .idea/
+
+# Overleaf upload copies
+report_overleaf*/
+report_overleaf.zip
